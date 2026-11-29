@@ -1,0 +1,11 @@
+DirectoryIndex index.php
+Options -Indexes
+
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+</IfModule>
+
+<FilesMatch "^(\.htaccess|composer\.(json|lock))$">
+    Require all denied
+</FilesMatch>

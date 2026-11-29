@@ -1,0 +1,11 @@
+# Ignore documentation / PDF files as requested
+docs/
+*.pdf
+*.docx
+
+# Ignore vendor if added later
+vendor/
+
+# Ignore SQLite WAL files if created
+*.sqlite-wal
+*.sqlite-shm
