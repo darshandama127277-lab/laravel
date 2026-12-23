@@ -125,4 +125,61 @@ class TrainerFeatureTest extends TestCase
 
         $this->assertDatabaseMissing('trainers', ['id' => $trainer->id]);
     }
+
+    public function test_can_search_and_filter_trainers_and_run_seeder(): void
+    {
+        $this->seed(\Database\Seeders\DatabaseSeeder::class);
+
+        $this->assertDatabaseCount('trainers', 8);
+
+        // Search by name
+        $searchResp = $this->getJson('/api/trainers?search=Priya');
+        $searchResp->assertStatus(200)
+            ->assertJsonPath('ok', true)
+            ->assertJsonCount(1, 'trainers')
+            ->assertJsonPath('trainers.0.full_name', 'Priya Sharma');
+
+        // Filter by specialisation
+        $specResp = $this->getJson('/api/trainers?specialisation=' . urlencode('CrossFit'));
+        $specResp->assertStatus(200)
+            ->assertJsonCount(1, 'trainers')
+            ->assertJsonPath('trainers.0.full_name', 'Jordan Avery');
+
+        // Filter by experience range (10+ years: Rohan 11.0, Dr. Caleb 12.5)
+        $expResp = $this->getJson('/api/trainers?experience_range=10%2B');
+        $expResp->assertStatus(200)
+            ->assertJsonCount(2, 'trainers');
+    }
+
+    public function test_rejects_invalid_shift_order_and_allows_null_optional_fields(): void
+    {
+        $badShift = [
+            'full_name' => 'Kabir Singh',
+            'phone' => '+91 98123 45678',
+            'email' => 'kabir@example.com',
+            'specialisation' => 'CrossFit',
+            'experience_years' => 2,
+            'shift_start' => '18:00',
+            'shift_end' => '10:00',
+            'working_days' => ['Mon', 'Wed'],
+            'compensation_type' => 'salary',
+            'monthly_amount' => 25000,
+        ];
+
+        $this->postJson('/api/trainers', $badShift)
+            ->assertStatus(422)
+            ->assertJsonStructure(['errors' => ['shift_end']]);
+
+        $validWithNulls = array_merge($badShift, [
+            'shift_start' => '08:00',
+            'shift_end' => '16:00',
+            'certifications' => null,
+            'notes' => null,
+        ]);
+
+        $this->postJson('/api/trainers', $validWithNulls)
+            ->assertStatus(201)
+            ->assertJsonPath('trainer.certifications', '')
+            ->assertJsonPath('trainer.notes', '');
+    }
 }

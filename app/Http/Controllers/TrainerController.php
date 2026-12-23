@@ -205,7 +205,7 @@ class TrainerController extends Controller
      */
     private function validateTrainerRequest(Request $request)
     {
-        return Validator::make($request->all(), [
+        $validator = Validator::make($request->all(), [
             'full_name'         => ['required', 'string', 'min:2', 'max:100', 'regex:/^[\p{L}\p{M}\s.\'-]+$/u'],
             'phone'             => ['required', 'string', 'min:7', 'max:25'],
             'email'             => ['required', 'email', 'max:150'],
@@ -220,19 +220,48 @@ class TrainerController extends Controller
             'certifications'    => ['nullable', 'string', 'max:255'],
             'notes'             => ['nullable', 'string', 'max:1000'],
         ], [
-            'full_name.required'    => 'Trainer name is required.',
-            'full_name.regex'       => 'Trainer name may only contain letters, spaces, periods, hyphens, and apostrophes.',
-            'phone.required'        => 'Phone number is required.',
-            'email.required'        => 'Email address is required.',
-            'email.email'           => 'Enter a valid email address.',
-            'specialisation.required' => 'Specialisation is required.',
-            'experience_years.required' => 'Experience (in years) is required.',
-            'shift_start.required'  => 'Shift start time is required.',
-            'shift_end.required'    => 'Shift end time is required.',
-            'working_days.required' => 'Select at least one working day.',
+            'full_name.required'         => 'Trainer name is required.',
+            'full_name.regex'            => 'Trainer name may only contain letters, spaces, periods, hyphens, and apostrophes.',
+            'phone.required'             => 'Phone number is required.',
+            'email.required'             => 'Email address is required.',
+            'email.email'                => 'Enter a valid email address.',
+            'specialisation.required'    => 'Specialisation is required.',
+            'experience_years.required'  => 'Experience (in years) is required.',
+            'shift_start.required'       => 'Shift start time is required.',
+            'shift_end.required'         => 'Shift end time is required.',
+            'working_days.required'      => 'Select at least one working day.',
             'compensation_type.required' => 'Select either Monthly Salary or Monthly Fee.',
-            'monthly_amount.required' => 'Monthly salary or fee amount is required.',
+            'monthly_amount.required'    => 'Monthly salary or fee amount is required.',
         ]);
+
+        $validator->after(function ($v) use ($request): void {
+            $phone = trim((string) ($request->input('phone') ?? ''));
+            $digitsOnly = preg_replace('/\D+/', '', $phone) ?? '';
+            if ($phone !== '' && (!preg_match('/^[+\d\s().-]{7,25}$/', $phone) || strlen($digitsOnly) < 7 || strlen($digitsOnly) > 15)) {
+                $v->errors()->add('phone', 'Enter a valid phone number (7 to 15 digits).');
+            }
+
+            $shiftStart = trim((string) ($request->input('shift_start') ?? ''));
+            $shiftEnd = trim((string) ($request->input('shift_end') ?? ''));
+            if (preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $shiftStart) && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $shiftEnd)) {
+                [$sh, $sm] = array_map('intval', explode(':', $shiftStart));
+                [$eh, $em] = array_map('intval', explode(':', $shiftEnd));
+                $startMins = ($sh * 60) + $sm;
+                $endMins = ($eh * 60) + $em;
+
+                if ($endMins <= $startMins) {
+                    $v->errors()->add('shift_end', 'Shift end time must be later than start time.');
+                } elseif (($endMins - $startMins) > 16 * 60) {
+                    $v->errors()->add('shift_end', 'Daily shift duration cannot exceed 16 hours.');
+                }
+            }
+
+            if ($this->extractNormalizedDays($request->input('working_days', [])) === []) {
+                $v->errors()->add('working_days', 'Select at least one valid working day.');
+            }
+        });
+
+        return $validator;
     }
 
     /**
@@ -240,31 +269,49 @@ class TrainerController extends Controller
      */
     private function prepareTrainerData(Request $request): array
     {
-        $workingDays = $request->input('working_days', []);
-        if (is_string($workingDays)) {
-            $workingDays = array_filter(array_map('trim', explode(',', $workingDays)), fn ($v) => $v !== '');
-        }
-        // Normalize days order
-        $validDays = Trainer::VALID_DAYS;
-        $workingDays = array_values(array_filter($workingDays, fn ($d) => in_array(ucfirst(strtolower($d)), $validDays)));
-        $workingDays = array_map(fn ($d) => ucfirst(strtolower($d)), $workingDays);
-        usort($workingDays, fn ($a, $b) => array_search($a, $validDays) <=> array_search($b, $validDays));
+        $workingDays = $this->extractNormalizedDays($request->input('working_days', []));
 
         return [
-            'full_name'         => trim($request->input('full_name', '')),
-            'phone'             => trim($request->input('phone', '')),
-            'email'             => strtolower(trim($request->input('email', ''))),
-            'specialisation'    => trim($request->input('specialisation', '')),
+            'full_name'         => trim((string) ($request->input('full_name') ?? '')),
+            'phone'             => trim((string) ($request->input('phone') ?? '')),
+            'email'             => strtolower(trim((string) ($request->input('email') ?? ''))),
+            'specialisation'    => trim((string) ($request->input('specialisation') ?? '')),
             'experience_years'  => round((float) $request->input('experience_years', 0), 1),
-            'shift_start'       => $request->input('shift_start'),
-            'shift_end'         => $request->input('shift_end'),
+            'shift_start'       => trim((string) ($request->input('shift_start') ?? '')),
+            'shift_end'         => trim((string) ($request->input('shift_end') ?? '')),
             'working_days'      => implode(',', $workingDays),
-            'compensation_type' => strtolower($request->input('compensation_type', 'salary')),
+            'compensation_type' => strtolower(trim((string) ($request->input('compensation_type') ?? 'salary'))),
             'monthly_amount'    => round((float) $request->input('monthly_amount', 0), 2),
-            'status'            => strtolower($request->input('status', 'active')),
-            'certifications'    => trim($request->input('certifications', '')),
-            'notes'             => trim($request->input('notes', '')),
+            'status'            => strtolower(trim((string) ($request->input('status') ?: 'active'))),
+            'certifications'    => trim((string) ($request->input('certifications') ?? '')),
+            'notes'             => trim((string) ($request->input('notes') ?? '')),
         ];
+    }
+
+    /**
+     * Normalize working days into canonical Mon -> Sun order.
+     */
+    private function extractNormalizedDays(mixed $rawDays): array
+    {
+        if (is_string($rawDays)) {
+            $rawDays = array_filter(array_map('trim', explode(',', $rawDays)), fn (string $v): bool => $v !== '');
+        }
+        if (!is_array($rawDays)) {
+            return [];
+        }
+
+        $validDays = Trainer::VALID_DAYS;
+        $selected = [];
+        foreach ($rawDays as $day) {
+            $normalized = ucfirst(strtolower(trim((string) $day)));
+            if (in_array($normalized, $validDays, true) && !in_array($normalized, $selected, true)) {
+                $selected[] = $normalized;
+            }
+        }
+
+        usort($selected, fn (string $a, string $b): int => array_search($a, $validDays, true) <=> array_search($b, $validDays, true));
+
+        return $selected;
     }
 
     /**
